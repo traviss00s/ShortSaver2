@@ -71,6 +71,9 @@ jobs:
               implementation("io.github.junkfood02.youtubedl-android:library:0.17.4")
               implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.17.4")
           }
+                    kotlin {
+              jvmToolchain(17)
+          }
           EOF_FILE
           mkdir -p app/src/main
           cat > app/src/main/AndroidManifest.xml <<'EOF_FILE'

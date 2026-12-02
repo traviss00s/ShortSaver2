@@ -1,0 +1,262 @@
+name: Build ShortSaver APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+      - name: Create project files
+        run: |
+          set -e
+          cat > settings.gradle.kts <<'EOF_FILE'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral(); maven { url = uri("https://jitpack.io") } }
+          }
+          rootProject.name = "ShortSaver"
+          include(":app")
+          EOF_FILE
+          cat > build.gradle.kts <<'EOF_FILE'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+          }
+          EOF_FILE
+          cat > gradle.properties <<'EOF_FILE'
+          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          EOF_FILE
+          mkdir -p app
+          cat > app/build.gradle.kts <<'EOF_FILE'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.shortsaver.app"
+              compileSdk = 35
+              defaultConfig {
+                  applicationId = "com.shortsaver.app"
+                  minSdk = 24
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              packaging {
+                  jniLibs { useLegacyPackaging = true }
+              }
+          }
+
+          dependencies {
+              implementation("androidx.core:core-ktx:1.15.0")
+              implementation("androidx.appcompat:appcompat:1.7.0")
+              implementation("com.google.android.material:material:1.12.0")
+              implementation("io.github.junkfood02.youtubedl-android:library:0.17.4")
+              implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.17.4")
+          }
+          EOF_FILE
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'EOF_FILE'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <application android:theme="@style/AppTheme" android:label="ShortSaver" android:extractNativeLibs="true">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                      <intent-filter>
+                          <action android:name="android.intent.action.SEND" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <data android:mimeType="text/plain" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF_FILE
+          mkdir -p app/src/main/res/values
+          cat > app/src/main/res/values/styles.xml <<'EOF_FILE'
+          <resources>
+              <style name="AppTheme" parent="Theme.Material3.DayNight.NoActionBar">
+                  <item name="colorPrimary">#6750A4</item>
+                  <item name="android:windowLightStatusBar">false</item>
+              </style>
+          </resources>
+          EOF_FILE
+          mkdir -p app/src/main/java/com/shortsaver/app
+          cat > app/src/main/java/com/shortsaver/app/MainActivity.kt <<'EOF_FILE'
+          package com.shortsaver.app
+
+          import android.app.Activity
+          import android.content.ContentValues
+          import android.content.Intent
+          import android.graphics.Color
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.provider.MediaStore
+          import android.text.InputType
+          import android.widget.*
+          import com.yausername.ffmpeg.FFmpeg
+          import com.yausername.youtubedl_android.YoutubeDL
+          import com.yausername.youtubedl_android.YoutubeDLRequest
+          import java.io.File
+          import java.util.concurrent.Executors
+
+          class MainActivity : Activity() {
+              private val executor = Executors.newSingleThreadExecutor()
+              private val main = Handler(Looper.getMainLooper())
+              private lateinit var url: EditText
+              private lateinit var format: Spinner
+              private lateinit var quality: Spinner
+              private lateinit var playlist: CheckBox
+              private lateinit var status: TextView
+              private lateinit var progress: ProgressBar
+              private lateinit var download: Button
+              @Volatile private var ready = false
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  buildUi()
+                  val shared = if (intent?.action == Intent.ACTION_SEND) intent.getStringExtra(Intent.EXTRA_TEXT) else null
+                  if (!shared.isNullOrBlank()) url.setText(shared)
+                  status.text = "Запуск движка…"
+                  executor.execute {
+                      try {
+                          YoutubeDL.getInstance().init(application)
+                          FFmpeg.getInstance().init(application)
+                          ready = true
+                          main.post { status.text = "Обновляю движок yt-dlp…" }
+                          try { YoutubeDL.getInstance().updateYoutubeDL(application) } catch (e: Exception) { }
+                          main.post { status.text = "Готово к загрузке" }
+                      } catch (e: Exception) {
+                          main.post { status.text = "Ошибка запуска движка: ${e.message}" }
+                      }
+                  }
+              }
+
+              private fun buildUi() {
+                  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 30, 24, 24); setBackgroundColor(Color.rgb(18,18,24)) }
+                  fun label(text: String, size: Float = 16f) = TextView(this).apply { this.text=text; textSize=size; setTextColor(Color.WHITE); setPadding(0,12,0,8) }
+                  root.addView(label("ShortSaver", 28f))
+                  root.addView(label("YouTube • Shorts • Видео • Музыка"))
+                  url = EditText(this).apply { hint="Вставь ссылку YouTube или Shorts"; setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY); inputType=InputType.TYPE_TEXT_VARIATION_URI; setPadding(14,12,14,12); setBackgroundColor(Color.rgb(40,40,50)) }
+                  root.addView(url, LinearLayout.LayoutParams(-1, 150))
+                  root.addView(label("Формат"))
+                  format = Spinner(this).apply { adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("MP4 — видео", "MP3 — аудио")) }
+                  root.addView(format)
+                  root.addView(label("Качество видео"))
+                  quality = Spinner(this).apply { adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Максимальное", "1080p", "720p", "480p", "360p")) }
+                  root.addView(quality)
+                  playlist = CheckBox(this).apply { text="Скачать весь плейлист"; setTextColor(Color.WHITE) }
+                  root.addView(playlist)
+                  download = Button(this).apply { text="Скачать"; setOnClickListener { startDownload() } }
+                  root.addView(download, LinearLayout.LayoutParams(-1, 160))
+                  progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max=100; progress=0 }
+                  root.addView(progress, LinearLayout.LayoutParams(-1, 30))
+                  status = label("")
+                  root.addView(status)
+                  root.addView(label("Файлы сохраняются в Загрузки/ShortSaver. Скачивай только материалы, на которые у тебя есть права.", 13f))
+                  setContentView(ScrollView(this).apply { addView(root) })
+              }
+
+              private fun normalizeUrl(raw: String): String {
+                  val m = Regex("(?i)youtube\\.com/shorts/([A-Za-z0-9_-]{6,})").find(raw)
+                  return if (m != null) "https://www.youtube.com/watch?v=${m.groupValues[1]}" else raw
+              }
+
+              private fun exportToDownloads(file: File): Boolean {
+                  if (Build.VERSION.SDK_INT < 29) return false
+                  val mime = if (file.extension.equals("mp3", true)) "audio/mpeg" else "video/mp4"
+                  val values = ContentValues().apply {
+                      put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+                      put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                      put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/ShortSaver")
+                  }
+                  val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+                  contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+                  return true
+              }
+
+              private fun startDownload() {
+                  val raw = url.text.toString().trim()
+                  if (!raw.matches(Regex("(?i)^https?://(www\\.)?(youtube\\.com|youtu\\.be|m\\.youtube\\.com|music\\.youtube\\.com)/.*"))) {
+                      status.text = "Вставь корректную ссылку YouTube или Shorts"; return
+                  }
+                  if (!ready) { status.text = "Движок ещё запускается, подожди"; return }
+                  val link = normalizeUrl(raw)
+                  download.isEnabled = false
+                  progress.progress = 0
+                  status.text = "Подготовка загрузки…"
+                  executor.execute {
+                      try {
+                          val dir = File(getExternalFilesDir(null), "ShortSaver").apply { mkdirs() }
+                          val before = dir.listFiles()?.map { it.name }?.toSet() ?: emptySet()
+                          val request = YoutubeDLRequest(link)
+                          request.addOption("--no-warnings")
+                          request.addOption("--no-mtime")
+                          request.addOption("--newline")
+                          if (playlist.isChecked) request.addOption("--yes-playlist") else request.addOption("--no-playlist")
+                          request.addOption("-o", File(dir, "%(title).150B [%(id)s].%(ext)s").absolutePath)
+                          if (format.selectedItemPosition == 1) {
+                              request.addOption("-x")
+                              request.addOption("--audio-format", "mp3")
+                              request.addOption("--audio-quality", "0")
+                          } else {
+                              val h = when (quality.selectedItemPosition) { 1 -> 1080; 2 -> 720; 3 -> 480; 4 -> 360; else -> 0 }
+                              val selector = if (h == 0) "bv*+ba/b" else "bv*[height<=$h]+ba/b[height<=$h]"
+                              request.addOption("-f", selector)
+                              request.addOption("-S", "res,ext:mp4:m4a")
+                              request.addOption("--merge-output-format", "mp4")
+                          }
+                          YoutubeDL.getInstance().execute(request) { p, eta, line ->
+                              main.post {
+                                  progress.progress = p.toInt().coerceIn(0, 100)
+                                  status.text = if (eta > 0) "Загрузка: ${p.toInt()}% • осталось ~${eta} сек." else line.take(150)
+                              }
+                          }
+                          val newFiles = dir.listFiles()?.filter {
+                              it.name !in before && it.extension.lowercase() in listOf("mp4", "mp3", "mkv", "webm", "m4a")
+                          } ?: emptyList()
+                          var exported = 0
+                          for (f in newFiles) { try { if (exportToDownloads(f)) { f.delete(); exported++ } } catch (e: Exception) { } }
+                          val where = if (exported > 0) "Загрузки/ShortSaver" else dir.absolutePath
+                          main.post { status.text = "Готово! Файлов: ${newFiles.size}. Папка: $where"; progress.progress = 100; download.isEnabled = true }
+                      } catch (e: Exception) {
+                          main.post { status.text = "Ошибка: ${e.message ?: e.javaClass.simpleName}"; download.isEnabled = true }
+                      }
+                  }
+              }
+          }
+          EOF_FILE
+          echo 'sdk.dir='$ANDROID_HOME > local.properties
+
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ShortSaver-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish release with APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk ShortSaver.apk
+          gh release create "v${{ github.run_number }}" ShortSaver.apk --title "ShortSaver build ${{ github.run_number }}" --notes "Debug APK"

@@ -117,6 +117,7 @@ jobs:
           cp MainActivity.kt app/src/main/java/com/shortsaver/app/MainActivity.kt
           mkdir -p app/src/main/assets
           cp Montserrat-ExtraBold.ttf app/src/main/assets/Montserrat-ExtraBold.ttf
+          cp banner.mp4 app/src/main/assets/banner.mp4 || true
           echo 'sdk.dir='$ANDROID_HOME > local.properties
 
       - name: Build debug APK

@@ -116,7 +116,7 @@ jobs:
           mkdir -p app/src/main/java/com/shortsaver/app
           cp MainActivity.kt app/src/main/java/com/shortsaver/app/MainActivity.kt
           mkdir -p app/src/main/assets
-          curl -fsSL https://github.com/google/fonts/raw/main/ofl/montserrat/static/Montserrat-ExtraBold.ttf -o app/src/main/assets/Montserrat-ExtraBold.ttf || rm -f app/src/main/assets/Montserrat-ExtraBold.ttf
+          cp Montserrat-ExtraBold.ttf app/src/main/assets/Montserrat-ExtraBold.ttf
           echo 'sdk.dir='$ANDROID_HOME > local.properties
 
       - name: Build debug APK
